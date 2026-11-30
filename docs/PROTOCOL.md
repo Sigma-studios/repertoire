@@ -190,6 +190,10 @@ Find files and folders by name, across every indexed filesystem.
 | `limit` | 50 | At most 10 000. |
 | `kinds` | all | Any of `dir`, `file`, `symlink`, `other`. |
 
+A `*` (any run of characters) or `?` (one character) in the query makes it
+a pattern for the whole name: `*.blend` finds `scene.blend` but not
+`.blender`, `IMG_*2024*` photos of 2024. Every match ranks `exact`.
+
 `total` in the answer is how many entries match in all (only those the
 client may see), however many `limit` kept: a client can show "N more".
 `limit: 0` only counts. Counting looks at every match, which adds little:

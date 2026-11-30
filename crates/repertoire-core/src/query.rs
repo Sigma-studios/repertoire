@@ -217,14 +217,21 @@ pub fn rank(query: &str, name: &[u8]) -> Option<Rank> {
 /// A lowercased query. ASCII is folded byte by byte, which is what makes a
 /// linear scan over every name fast; non-ASCII names are folded through
 /// `str::to_lowercase` only when the query itself isn't ASCII.
+///
+/// With a `*` (any run of characters) or `?` (one character) in it, it's a
+/// pattern for the whole name instead: `*.blend`, `IMG_*2024*`. Every name it
+/// matches ranks [`Rank::Exact`], so they come by length, then size.
 struct Query {
     q: Vec<u8>,
     ascii: bool,
+    glob: Option<Vec<char>>,
 }
 
 impl Query {
     fn new(s: &str) -> Query {
-        Query { q: s.to_lowercase().into_bytes(), ascii: s.is_ascii() }
+        let lower = s.to_lowercase();
+        let glob = lower.contains(['*', '?']).then(|| lower.chars().collect());
+        Query { q: lower.into_bytes(), ascii: s.is_ascii(), glob }
     }
 
     fn is_empty(&self) -> bool {
@@ -232,6 +239,15 @@ impl Query {
     }
 
     fn rank(&self, name: &[u8]) -> Option<Rank> {
+        if let Some(pattern) = &self.glob {
+            let matched = if self.ascii && name.is_ascii() {
+                glob(name, &self.q, |b| b.to_ascii_lowercase(), b'*', b'?')
+            } else {
+                let lower: Vec<char> = String::from_utf8_lossy(name).to_lowercase().chars().collect();
+                glob(&lower, pattern, |c| c, '*', '?')
+            };
+            return matched.then_some(Rank::Exact);
+        }
         if self.ascii {
             rank_folded(name, &self.q, |b| b.to_ascii_lowercase())
         } else {
@@ -244,7 +260,7 @@ impl Query {
 }
 
 fn rank_folded(name: &[u8], q: &[u8], fold: impl Fn(u8) -> u8) -> Option<Rank> {
-    if q.len() > name.len() {
+    if q.is_empty() || q.len() > name.len() {
         return None;
     }
     let end = name.len() - q.len();
@@ -268,6 +284,30 @@ fn rank_folded(name: &[u8], q: &[u8], fold: impl Fn(u8) -> u8) -> Option<Rank> {
     found.then_some(Rank::Substring)
 }
 
+/// Whether `pattern` matches all of `name`: `many` stands for any run, `one`
+/// for any single item. Greedy with one backtrack point, so linear-ish.
+fn glob<T: Copy + PartialEq>(name: &[T], pattern: &[T], fold: impl Fn(T) -> T, many: T, one: T) -> bool {
+    let (mut n, mut p) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if p < pattern.len() && pattern[p] == many {
+            back = Some((p, n));
+            p += 1;
+        } else if p < pattern.len() && (pattern[p] == one || pattern[p] == fold(name[n])) {
+            n += 1;
+            p += 1;
+        } else if let Some((bp, bn)) = back {
+            // The last `many` takes one more item.
+            p = bp + 1;
+            n = bn + 1;
+            back = Some((bp, bn + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == many)
+}
+
 /// After a separator, or a lower-to-upper case change (`camelCase`).
 fn word_start(name: &[u8], p: usize) -> bool {
     let (a, b) = (name[p - 1], name[p]);
@@ -280,6 +320,22 @@ mod tests {
 
     fn r(name: &str, q: &str) -> Option<Rank> {
         Query::new(q).rank(name.as_bytes())
+    }
+
+    #[test]
+    fn globs_match_whole_names() {
+        assert_eq!(r("Newton.BLEND", "*.blend"), Some(Rank::Exact));
+        assert_eq!(r(".blend", "*.blend"), Some(Rank::Exact));
+        assert_eq!(r(".blender", "*.blend"), None);
+        assert_eq!(r("IMG_0042_2024-07.jpg", "img_*2024*"), Some(Rank::Exact));
+        assert_eq!(r("IMG_0042.jpg", "img_*2024*"), None);
+        assert_eq!(r("a1.txt", "a?.txt"), Some(Rank::Exact));
+        assert_eq!(r("a12.txt", "a?.txt"), None);
+        assert_eq!(r("Été.mp4", "?té.*"), Some(Rank::Exact));
+        assert_eq!(r("abcbcd", "a*bcd"), Some(Rank::Exact));
+        assert_eq!(r("anything", "*"), Some(Rank::Exact));
+        assert_eq!(r("", "*"), Some(Rank::Exact));
+        assert_eq!(r("x", ""), None);
     }
 
     #[test]

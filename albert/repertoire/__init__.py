@@ -114,6 +114,9 @@ def rank(name, query):
     n, q = name.lower(), query.lower()
     if not q:
         return "prefix"
+    end = len(n) - len(q)
+    if end > 0 and n.endswith(q) and len(n) == len(name) and (_word_start(name, end) or not q[0].isalnum()):
+        return "suffix"
     best = None
     p = n.find(q)
     while p != -1:
@@ -132,7 +135,7 @@ def _word_start(name, p):
     return (a.isascii() and not a.isalnum()) or (a.islower() and b.isupper()) or (a.isalpha() and b.isdigit())
 
 
-ORDER = {"exact": 0, "prefix": 1, "word": 2, "substring": 3}
+ORDER = {"exact": 0, "suffix": 1, "prefix": 2, "word": 3, "substring": 4}
 
 
 def best_first(hits, query):
@@ -217,7 +220,7 @@ def list_real(query, socket_path=None, limit=LIMIT):
 
 
 # Rank from the daemon, as a score Albert can mix with usage history.
-SCORES = {"exact": 1.0, "prefix": 0.8, "word": 0.6, "substring": 0.4}
+SCORES = {"exact": 1.0, "suffix": 0.9, "prefix": 0.8, "word": 0.6, "substring": 0.4}
 
 
 def _actions(path, kind):

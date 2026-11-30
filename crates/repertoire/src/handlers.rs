@@ -304,6 +304,7 @@ fn search(shared: &Shared, viewer: &Viewer, query: &str, under: Option<PathBuf>,
             bytes: size.0,
             rank: match rank {
                 Rank::Exact => p::Rank::Exact,
+                Rank::Suffix => p::Rank::Suffix,
                 Rank::Prefix => p::Rank::Prefix,
                 Rank::WordStart => p::Rank::Word,
                 Rank::Substring => p::Rank::Substring,

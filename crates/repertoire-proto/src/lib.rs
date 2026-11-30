@@ -285,6 +285,7 @@ pub struct TopEntry {
 #[serde(rename_all = "snake_case")]
 pub enum Rank {
     Exact,
+    Suffix,
     Prefix,
     Word,
     Substring,

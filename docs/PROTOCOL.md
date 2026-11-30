@@ -190,8 +190,10 @@ Find files and folders by name, across every indexed filesystem.
 | `limit` | 50 | At most 10 000. |
 | `kinds` | all | Any of `dir`, `file`, `symlink`, `other`. |
 
-Ranking, best first: `exact` (the whole name), `prefix`, `word` (the match
-starts a word: after a separator like `-`, `_`, `.`, space, or at a
+Ranking, best first: `exact` (the whole name), `suffix` (the name ends with
+the query, which starts a word there or itself starts with a separator:
+`.blend` in `scene.blend`, `pdf` in `report.pdf`), `prefix`, `word` (the
+match starts a word: after a separator like `-`, `_`, `.`, space, or at a
 lowercase-to-uppercase or letter-to-digit change), then `substring`. Ties
 go to shorter names, then larger sizes. `bytes` is a folder's total or a
 file's bytes. A search over half a million names takes a few milliseconds.

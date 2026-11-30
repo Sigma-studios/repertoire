@@ -106,8 +106,9 @@ impl Tree {
         frontier
     }
 
-    /// Entries whose name matches `query`, best first: exact name, then
-    /// prefix, then a match at a word start, then any substring. Ties go to
+    /// Entries whose name matches `query`, best first: exact name, then a
+    /// word that ends the name (`.blend` in `scene.blend`), then prefix, then
+    /// a match at a word start, then any substring. Ties go to
     /// shorter names, then larger sizes. Case-insensitive.
     pub fn search(&self, query: &str, under: Option<Id>, kinds: &[Kind], limit: usize, vis: &mut Visibility) -> Vec<(Id, Rank)> {
         let q = Query::new(query);
@@ -169,6 +170,11 @@ pub enum Sort {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rank {
     Exact,
+    /// The name ends with the query, which starts a word there or starts
+    /// with a separator itself: `.blend` in `scene.blend`, `pdf` in
+    /// `report.pdf`. Above prefix, so `.blend` lists blend files before
+    /// `.blender` folders, while `.conf` still finds `.config` after them.
+    Suffix,
     Prefix,
     WordStart,
     Substring,
@@ -178,6 +184,7 @@ impl Rank {
     pub fn as_str(self) -> &'static str {
         match self {
             Rank::Exact => "exact",
+            Rank::Suffix => "suffix",
             Rank::Prefix => "prefix",
             Rank::WordStart => "word",
             Rank::Substring => "substring",
@@ -229,6 +236,10 @@ fn rank_folded(name: &[u8], q: &[u8], fold: impl Fn(u8) -> u8) -> Option<Rank> {
     if q.len() > name.len() {
         return None;
     }
+    let end = name.len() - q.len();
+    if end > 0 && name[end..].iter().zip(q).all(|(&a, &b)| fold(a) == b) && (word_start(name, end) || !q[0].is_ascii_alphanumeric()) {
+        return Some(Rank::Suffix);
+    }
     let mut found = false;
     let first = q[0];
     for p in 0..=name.len() - q.len() {
@@ -271,11 +282,20 @@ mod tests {
         assert_eq!(r("Steam", "steam"), Some(Rank::Exact));
         assert_eq!(r("steamapps", "steam"), Some(Rank::Prefix));
         assert_eq!(r("my-steam-games", "steam"), Some(Rank::WordStart));
-        assert_eq!(r("MySteam", "steam"), Some(Rank::WordStart));
+        assert_eq!(r("MySteam", "steam"), Some(Rank::Suffix));
+        assert_eq!(r("MySteamApp", "steam"), Some(Rank::WordStart));
         assert_eq!(r("mysteam", "steam"), Some(Rank::Substring));
-        assert_eq!(r("mysteam_steam", "steam"), Some(Rank::WordStart));
+        assert_eq!(r("mysteam_steam", "steam"), Some(Rank::Suffix));
+        assert_eq!(r("mysteam_steamy", "steam"), Some(Rank::WordStart));
         assert_eq!(r("stea", "steam"), None);
+        assert_eq!(r("Newton.blend", ".blend"), Some(Rank::Suffix));
+        assert_eq!(r(".blender", ".blend"), Some(Rank::Prefix));
+        assert_eq!(r("nginx.conf", ".conf"), Some(Rank::Suffix));
+        assert_eq!(r(".config", ".conf"), Some(Rank::Prefix));
+        assert_eq!(r("report.PDF", "pdf"), Some(Rank::Suffix));
+        assert_eq!(r("my-steam", "steam"), Some(Rank::Suffix));
+        assert_eq!(r("mysteam", "steam"), Some(Rank::Substring));
+        assert_eq!(r("photos-ÉTÉ", "été"), Some(Rank::Suffix));
         assert_eq!(r("Été 2024.mp4", "été"), Some(Rank::Prefix));
-        assert_eq!(r("photos-ÉTÉ", "été"), Some(Rank::WordStart));
     }
 }

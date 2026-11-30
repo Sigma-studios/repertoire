@@ -110,9 +110,14 @@ impl Client {
     }
 
     pub fn search(&mut self, query: &str, under: Option<&Path>, limit: u32, kinds: &[Kind]) -> Result<Vec<SearchHit>> {
+        Ok(self.search_counted(query, under, limit, kinds)?.0)
+    }
+
+    /// The best `limit` matches, and how many there are in all.
+    pub fn search_counted(&mut self, query: &str, under: Option<&Path>, limit: u32, kinds: &[Kind]) -> Result<(Vec<SearchHit>, u64)> {
         let under = under.map(WireUnder::from).unwrap_or_default();
         match self.call(Request::Search { query: query.into(), under, limit, kinds: kinds.to_vec() })? {
-            Response::Search { results } => Ok(results),
+            Response::Search { results, total } => Ok((results, total)),
             r => Err(unexpected(r)),
         }
     }

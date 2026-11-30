@@ -264,6 +264,7 @@ fn search(shared: &Shared, viewer: &Viewer, query: &str, under: Option<PathBuf>,
     let under = under.map(|u| clean(&u)).transpose()?;
     // (rank, name length, -size, path) for a stable merge across filesystems.
     let mut hits: Vec<(Rank, usize, std::cmp::Reverse<u64>, PathBuf, p::Kind)> = Vec::new();
+    let mut total = 0;
     for fs in shared.filesystems() {
         // Where to look in this filesystem: everything, one subtree, or the
         // mount points that are below `under`.
@@ -288,7 +289,9 @@ fn search(shared: &Shared, viewer: &Viewer, query: &str, under: Option<PathBuf>,
                     _ => continue,
                 },
             };
-            for (id, rank) in tree.search(query, scope, &kinds, limit, &mut vis) {
+            let (found, count) = tree.search_counted(query, scope, &kinds, limit, &mut vis);
+            total += count as u64;
+            for (id, rank) in found {
                 let n = tree.node(id);
                 hits.push((rank, n.name.len(), std::cmp::Reverse(tree.size(id)), tree.path(id), kind(n.kind)));
             }
@@ -311,7 +314,7 @@ fn search(shared: &Shared, viewer: &Viewer, query: &str, under: Option<PathBuf>,
             },
         })
         .collect();
-    Ok(Response::Search { results })
+    Ok(Response::Search { results, total })
 }
 
 /// `expected`: what the scan should end up seeing (the previous index's

@@ -180,7 +180,7 @@ Find files and folders by name, across every indexed filesystem.
 
 ```json
 → {"v":1,"type":"Search","query":"été","limit":5}
-← {"v":1,"type":"Search","results":[{"path":"/home/sigma/Été 2024","kind":"dir","bytes":4096,"rank":"prefix"}]}
+← {"v":1,"type":"Search","results":[{"path":"/home/sigma/Été 2024","kind":"dir","bytes":4096,"rank":"prefix"}],"total":1}
 ```
 
 | request field | default | meaning |
@@ -189,6 +189,11 @@ Find files and folders by name, across every indexed filesystem.
 | `under` | everything | Only below this folder (filesystems mounted below it included). |
 | `limit` | 50 | At most 10 000. |
 | `kinds` | all | Any of `dir`, `file`, `symlink`, `other`. |
+
+`total` in the answer is how many entries match in all (only those the
+client may see), however many `limit` kept: a client can show "N more".
+`limit: 0` only counts. Counting looks at every match, which adds little:
+the scan over every name is most of a search either way.
 
 Ranking, best first: `exact` (the whole name), `suffix` (the name ends with
 the query, which starts a word there or itself starts with a separator:

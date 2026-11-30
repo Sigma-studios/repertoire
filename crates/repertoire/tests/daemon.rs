@@ -98,6 +98,9 @@ fn every_request_answers() {
     assert_eq!(hits[0].path.to_path(), root.join("Games/steamapps"));
     assert_eq!(hits[0].rank, Rank::Prefix);
     assert!(hits.iter().any(|h| h.path.to_path() == root.join("notes/steam-keys.txt") && h.rank == Rank::Prefix));
+    let (one, total) = c.search_counted("steam", None, 1, &[]).unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(total as usize, hits.len(), "every match counted, past the limit");
     let files = c.search("data", Some(&root.join("Games")), 10, &[Kind::File]).unwrap();
     assert_eq!(files.len(), 2);
     assert!(files[0].bytes > files[1].bytes, "same rank and length: larger first");

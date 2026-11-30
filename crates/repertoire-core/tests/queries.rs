@@ -96,6 +96,10 @@ fn search_ranks_and_filters() {
     // Limit keeps the best.
     let one = t.search("steam", None, &[], 1, &mut vis);
     assert_eq!(t.node(one[0].0).name().to_str(), Some("Steam"));
+    // The total counts every match, past the limit too.
+    let (one, total) = t.search_counted("steam", None, &[], 1, &mut vis);
+    assert_eq!((one.len(), total), (1, 5));
+    assert_eq!(t.search_counted("steam", None, &[], 0, &mut vis), (Vec::new(), 5));
     // Listing.
     let (d, f) = t.listing(t.mounts()[0], Sort::Name, &mut vis);
     assert_eq!(d.len(), 3);
@@ -124,6 +128,7 @@ fn other_users_see_only_what_they_could_list() {
     let mut vis = Visibility::new(&t, &stranger, &above);
     let hits = t.search("secret", None, &[], 10, &mut vis);
     assert!(hits.is_empty(), "stranger found a name inside a 0700 folder");
+    assert_eq!(t.search_counted("secret", None, &[], 0, &mut vis).1, 0, "the total counts hidden names");
     let hits = t.search("public", None, &[], 10, &mut vis);
     assert_eq!(hits.len(), 1);
     let private = t.lookup(&root.join("home/alice/private")).unwrap();

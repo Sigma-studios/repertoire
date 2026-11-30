@@ -143,7 +143,13 @@ pub enum Response {
     Tree { root: TreeNode },
     Children(Listing),
     Top { folders: Vec<TopEntry> },
-    Search { results: Vec<SearchHit> },
+    Search {
+        results: Vec<SearchHit>,
+        /// Every match, `results` being the best `limit` of them. 0 from a
+        /// daemon older than this field.
+        #[serde(default)]
+        total: u64,
+    },
     Rescan { started: Vec<String> },
     /// Acknowledges a `Subscribe`; events follow.
     Subscribed,

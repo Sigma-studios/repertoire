@@ -111,10 +111,17 @@ impl Tree {
     /// a match at a word start, then any substring. Ties go to
     /// shorter names, then larger sizes. Case-insensitive.
     pub fn search(&self, query: &str, under: Option<Id>, kinds: &[Kind], limit: usize, vis: &mut Visibility) -> Vec<(Id, Rank)> {
+        self.search_counted(query, under, kinds, limit, vis).0
+    }
+
+    /// [`Tree::search`], with how many entries matched in all (visible ones
+    /// only), however many `limit` kept.
+    pub fn search_counted(&self, query: &str, under: Option<Id>, kinds: &[Kind], limit: usize, vis: &mut Visibility) -> (Vec<(Id, Rank)>, usize) {
         let q = Query::new(query);
-        if q.is_empty() || limit == 0 {
-            return Vec::new();
+        if q.is_empty() {
+            return (Vec::new(), 0);
         }
+        let mut total = 0;
         // Max-heap of the worst kept result, so it can be evicted.
         let mut best: BinaryHeap<(Rank, usize, Reverse<u64>, Id)> = BinaryHeap::new();
         let mut consider = |id: Id, vis: &mut Visibility| {
@@ -123,11 +130,15 @@ impl Tree {
                 return;
             }
             let Some(rank) = q.rank(&n.name) else { return };
-            let key = (rank, n.name.len(), Reverse(self.size(id)), id);
-            if best.len() >= limit && best.peek().is_some_and(|w| key >= *w) {
+            if !vis.visible(id) {
                 return;
             }
-            if !vis.visible(id) {
+            total += 1;
+            if limit == 0 {
+                return;
+            }
+            let key = (rank, n.name.len(), Reverse(self.size(id)), id);
+            if best.len() >= limit && best.peek().is_some_and(|w| key >= *w) {
                 return;
             }
             best.push(key);
@@ -153,7 +164,7 @@ impl Tree {
         }
         let mut out: Vec<_> = best.into_vec();
         out.sort();
-        out.into_iter().map(|(rank, _, _, id)| (id, rank)).collect()
+        (out.into_iter().map(|(rank, _, _, id)| (id, rank)).collect(), total)
     }
 }
 

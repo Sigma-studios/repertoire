@@ -286,9 +286,9 @@ fn search(opts: &Opts, rest: &[String]) -> Res {
         })
         .collect();
     let t = Instant::now();
-    let results = connect(opts)?.search(query, under.as_deref(), limit, &kinds)?;
+    let (results, total) = connect(opts)?.search_counted(query, under.as_deref(), limit, &kinds)?;
     if opts.json {
-        json(&Response::Search { results });
+        json(&Response::Search { results, total });
         return Ok(());
     }
     for r in &results {

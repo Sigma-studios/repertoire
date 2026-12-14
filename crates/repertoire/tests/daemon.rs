@@ -104,6 +104,12 @@ fn every_request_answers() {
     let files = c.search("data", Some(&root.join("Games")), 10, &[Kind::File]).unwrap();
     assert_eq!(files.len(), 2);
     assert!(files[0].bytes > files[1].bytes, "same rank and length: larger first");
+    // Dates come along; a sorted search picks among every match.
+    assert!(hits.iter().all(|h| h.mtime.is_some_and(|t| t > 0)));
+    let (biggest, _) = c.search_sorted("steam", None, 1, &[], Some(Sort::Size), false).unwrap();
+    assert_eq!(biggest[0].bytes, hits.iter().map(|h| h.bytes).max().unwrap());
+    let (smallest, _) = c.search_sorted("steam", None, 1, &[], Some(Sort::Size), true).unwrap();
+    assert_eq!(smallest[0].bytes, hits.iter().map(|h| h.bytes).min().unwrap());
 
     // Errors are answers, not disconnects.
     match c.tree(Path::new("/definitely/not/indexed"), 0, 1) {

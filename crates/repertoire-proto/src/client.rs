@@ -115,8 +115,15 @@ impl Client {
 
     /// The best `limit` matches, and how many there are in all.
     pub fn search_counted(&mut self, query: &str, under: Option<&Path>, limit: u32, kinds: &[Kind]) -> Result<(Vec<SearchHit>, u64)> {
+        self.search_sorted(query, under, limit, kinds, None, false)
+    }
+
+    /// [`Client::search_counted`], the `limit` matches being the first by
+    /// `sort` among all of them (`None`: the best). A daemon older than
+    /// sorted searches sends the best ones.
+    pub fn search_sorted(&mut self, query: &str, under: Option<&Path>, limit: u32, kinds: &[Kind], sort: Option<Sort>, reversed: bool) -> Result<(Vec<SearchHit>, u64)> {
         let under = under.map(WireUnder::from).unwrap_or_default();
-        match self.call(Request::Search { query: query.into(), under, limit, kinds: kinds.to_vec() })? {
+        match self.call(Request::Search { query: query.into(), under, limit, kinds: kinds.to_vec(), sort, reversed })? {
             Response::Search { results, total } => Ok((results, total)),
             r => Err(unexpected(r)),
         }

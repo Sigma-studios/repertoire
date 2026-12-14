@@ -104,6 +104,14 @@ pub enum Request {
         /// Empty means every kind.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         kinds: Vec<Kind>,
+        /// Which `limit` matches to send, in order: absent, the best ones;
+        /// otherwise the first by name (A→Z), size (largest) or date
+        /// (newest) among every match, ties going to the better match.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<Sort>,
+        /// The other way round (Z→A, smallest, oldest).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reversed: bool,
     },
     Rescan {
         /// Empty or absent: every filesystem.
@@ -305,6 +313,9 @@ pub struct SearchHit {
     /// Folder total or file bytes.
     pub bytes: u64,
     pub rank: Rank,
+    /// Last modified. Absent from a daemon older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,8 +349,8 @@ mod tests {
         round(&Request::Tree { path: "/".into(), min_bytes: 5, max_depth: 3 });
         round(&Request::Children { path: WirePath::new(b"/\xff".to_vec()), files: true, sort: Sort::Size, limit: 10, offset: 2 });
         round(&Request::Top { path: "/home".into(), n: 7 });
-        round(&Request::Search { query: "steam".into(), under: WireUnder::default(), limit: 5, kinds: vec![Kind::Dir] });
-        round(&Request::Search { query: "x".into(), under: "/home".into(), limit: 5, kinds: vec![] });
+        round(&Request::Search { query: "steam".into(), under: WireUnder::default(), limit: 5, kinds: vec![Kind::Dir], sort: None, reversed: false });
+        round(&Request::Search { query: "x".into(), under: "/home".into(), limit: 5, kinds: vec![], sort: Some(Sort::Mtime), reversed: true });
         round(&Request::Rescan { fs_id: None });
         round(&Request::Subscribe { paths: vec![SubscribePath { path: "/".into() }] });
     }
@@ -350,7 +361,7 @@ mod tests {
         assert_eq!(j, r#"{"v":1,"type":"Tree","path":"/","min_bytes":1,"max_depth":2}"#);
         // Defaults fill in.
         let r: Envelope<Request> = serde_json::from_str(r#"{"v":1,"type":"Search","query":"x"}"#).unwrap();
-        assert_eq!(r.body, Request::Search { query: "x".into(), under: WireUnder(None), limit: 50, kinds: vec![] });
+        assert_eq!(r.body, Request::Search { query: "x".into(), under: WireUnder(None), limit: 50, kinds: vec![], sort: None, reversed: false });
         let s = serde_json::to_string(&Envelope::new(Response::FsState { fs_id: "a".into(), state: FsState::Scanning { progress: 0.5, bytes_seen: 3 } })).unwrap();
         assert_eq!(s, r#"{"v":1,"type":"FsState","fs_id":"a","state":{"state":"scanning","progress":0.5,"bytes_seen":3}}"#);
     }

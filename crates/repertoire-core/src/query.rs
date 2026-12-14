@@ -117,13 +117,20 @@ impl Tree {
     /// [`Tree::search`], with how many entries matched in all (visible ones
     /// only), however many `limit` kept.
     pub fn search_counted(&self, query: &str, under: Option<Id>, kinds: &[Kind], limit: usize, vis: &mut Visibility) -> (Vec<(Id, Rank)>, usize) {
+        self.search_sorted(query, under, kinds, limit, SearchSort::default(), vis)
+    }
+
+    /// [`Tree::search_counted`], keeping and ordering the `limit` first
+    /// matches by `sort`: the best ones, or the first by name, size or date
+    /// among every match.
+    pub fn search_sorted(&self, query: &str, under: Option<Id>, kinds: &[Kind], limit: usize, sort: SearchSort, vis: &mut Visibility) -> (Vec<(Id, Rank)>, usize) {
         let q = Query::new(query);
         if q.is_empty() {
             return (Vec::new(), 0);
         }
         let mut total = 0;
         // Max-heap of the worst kept result, so it can be evicted.
-        let mut best: BinaryHeap<(Rank, usize, Reverse<u64>, Id)> = BinaryHeap::new();
+        let mut best: BinaryHeap<(SearchKey, Id)> = BinaryHeap::new();
         let mut consider = |id: Id, vis: &mut Visibility| {
             let n = self.node(id);
             if !kinds.is_empty() && !kinds.contains(&n.kind) {
@@ -137,7 +144,7 @@ impl Tree {
             if limit == 0 {
                 return;
             }
-            let key = (rank, n.name.len(), Reverse(self.size(id)), id);
+            let key = (self.search_key(id, rank, sort), id);
             if best.len() >= limit && best.peek().is_some_and(|w| key >= *w) {
                 return;
             }
@@ -164,8 +171,67 @@ impl Tree {
         }
         let mut out: Vec<_> = best.into_vec();
         out.sort();
-        (out.into_iter().map(|(rank, _, _, id)| (id, rank)).collect(), total)
+        (out.into_iter().map(|(key, id)| (id, key.rank)).collect(), total)
     }
+
+    /// Where a match of `rank` goes in results sorted by `sort` (lower
+    /// first), so results from several trees can be merged.
+    pub fn search_key(&self, id: Id, rank: Rank, sort: SearchSort) -> SearchKey {
+        let n = self.node(id);
+        let size = self.size(id);
+        let first = match sort.by {
+            None => First::Best,
+            Some(by) => {
+                // Names A→Z, sizes largest and dates newest first.
+                let down = matches!(by, Sort::Size | Sort::Mtime) != sort.reversed;
+                let num = |v: i128| First::Num(if down { -v } else { v });
+                match by {
+                    Sort::Name if down => First::NameDown(Reverse(name_key(&n.name))),
+                    Sort::Name => First::Name(name_key(&n.name)),
+                    Sort::Size => num(size as i128),
+                    Sort::Mtime => num(n.mtime as i128),
+                }
+            }
+        };
+        SearchKey { first, rank, len: n.name.len(), size: Reverse(size) }
+    }
+}
+
+/// Case-insensitive, then the exact bytes to break ties.
+fn name_key(name: &[u8]) -> Box<[u8]> {
+    let mut k = name.to_ascii_lowercase();
+    k.push(0);
+    k.extend_from_slice(name);
+    k.into()
+}
+
+/// Which matches a search keeps and in what order. `by: None`: the best
+/// matches. Otherwise names A→Z, sizes largest and dates newest first
+/// (`reversed` flips that), ties going to the better match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchSort {
+    pub by: Option<Sort>,
+    pub reversed: bool,
+}
+
+/// A search result's place: lower comes first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SearchKey {
+    first: First,
+    pub rank: Rank,
+    len: usize,
+    size: Reverse<u64>,
+}
+
+/// What a sorted search orders by before match quality. One search uses
+/// one variant, so they never compare with each other.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum First {
+    Best,
+    /// A size or a date, negated to put the largest first.
+    Num(i128),
+    Name(Box<[u8]>),
+    NameDown(Reverse<Box<[u8]>>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

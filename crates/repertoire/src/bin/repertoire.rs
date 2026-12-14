@@ -18,7 +18,9 @@ COMMANDS:
     ls [PATH] [-a] [--sort name|size|mtime] [--limit N]
                                  Subfolders (and files with -a)
     search QUERY [--under PATH] [--limit N] [--kind dir|file|symlink]
-                                 Find files and folders by name
+           [--sort name|size|mtime] [--reverse]
+                                 Find files and folders by name (the best
+                                 matches, or the first by --sort among all)
     rescan [FS_ID]               Rescan a filesystem (or all) in the background
     watch PATH...                Print size changes of these folders as they happen
     scan PATH [--top N] [--exclude PATH] [--exclude-name NAME]
@@ -270,7 +272,7 @@ fn ls(opts: &Opts, rest: &[String]) -> Res {
 
 fn search(opts: &Opts, rest: &[String]) -> Res {
     let a = Args { rest };
-    let pos = a.positional(&["--under", "--limit", "--kind"]);
+    let pos = a.positional(&["--under", "--limit", "--kind", "--sort"]);
     let query = pos.first().copied().unwrap_or_else(|| usage("search needs a query"));
     let under = a.value(&["--under"]).map(|u| abs(Some(u)));
     let limit: u32 = a.value(&["--limit"]).map_or(30, |v| v.parse().unwrap_or_else(|_| usage("bad --limit")));
@@ -285,8 +287,14 @@ fn search(opts: &Opts, rest: &[String]) -> Res {
             k => usage(&format!("bad --kind {k}")),
         })
         .collect();
+    let sort = a.value(&["--sort"]).map(|s| match s {
+        "name" => p::Sort::Name,
+        "size" => p::Sort::Size,
+        "mtime" => p::Sort::Mtime,
+        s => usage(&format!("bad --sort {s}")),
+    });
     let t = Instant::now();
-    let (results, total) = connect(opts)?.search_counted(query, under.as_deref(), limit, &kinds)?;
+    let (results, total) = connect(opts)?.search_sorted(query, under.as_deref(), limit, &kinds, sort, a.flag(&["--reverse"]))?;
     if opts.json {
         json(&Response::Search { results, total });
         return Ok(());

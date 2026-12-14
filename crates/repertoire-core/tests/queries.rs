@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use repertoire_core::{Kind, Rank, Sort, Viewer, Visibility};
+use repertoire_core::{Kind, Rank, SearchSort, Sort, Viewer, Visibility};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -62,6 +62,41 @@ fn top_skips_wrappers_and_never_nests() {
             assert!(a == b || !t.is_ancestor(*a, *b), "nested results");
         }
     }
+    remove_all(&root).unwrap();
+}
+
+/// A sorted search keeps the first matches in that order among all of
+/// them, not the best matches re-sorted.
+#[test]
+fn sorted_search_looks_at_every_match() {
+    let root = scratch("search-sorted");
+    // The exact match is the oldest and smallest; the best by match are
+    // the exact one and "old scene" (a word ending the name).
+    let day = |d: u64| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + d * 86_400);
+    for (name, len, d) in [("scene", 1, 0), ("scene-b.blend", 300_000, 30), ("Scene-a.blend", 200_000, 20), ("old scene", 100_000, 10)] {
+        let path = root.join(name);
+        fs::write(&path, vec![1u8; len]).unwrap();
+        fs::File::open(&path).unwrap().set_modified(day(d)).unwrap();
+    }
+    let t = fresh(&root);
+    let v = Viewer::root();
+    let above = |_| true;
+    let mut vis = Visibility::new(&t, &v, &above);
+    let names = |by: Option<Sort>, reversed: bool, limit: usize, vis: &mut Visibility| -> Vec<String> {
+        let (hits, total) = t.search_sorted("scene", None, &[], limit, SearchSort { by, reversed }, vis);
+        assert_eq!(total, 4);
+        hits.iter().map(|&(i, _)| t.node(i).name().to_string_lossy().into_owned()).collect()
+    };
+    assert_eq!(names(None, false, 2, &mut vis), ["scene", "old scene"]);
+    assert_eq!(names(Some(Sort::Mtime), false, 2, &mut vis), ["scene-b.blend", "Scene-a.blend"]);
+    assert_eq!(names(Some(Sort::Mtime), true, 2, &mut vis), ["scene", "old scene"]);
+    assert_eq!(names(Some(Sort::Size), false, 1, &mut vis), ["scene-b.blend"]);
+    assert_eq!(names(Some(Sort::Size), true, 1, &mut vis), ["scene"]);
+    assert_eq!(names(Some(Sort::Name), false, 4, &mut vis), ["old scene", "scene", "Scene-a.blend", "scene-b.blend"]);
+    assert_eq!(names(Some(Sort::Name), true, 1, &mut vis), ["scene-b.blend"]);
+    // The best-first order is the plain search's.
+    let plain: Vec<_> = t.search("scene", None, &[], 4, &mut vis);
+    assert_eq!(t.search_sorted("scene", None, &[], 4, SearchSort::default(), &mut vis).0, plain);
     remove_all(&root).unwrap();
 }
 

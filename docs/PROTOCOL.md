@@ -70,13 +70,13 @@ message.
 
 ```json
 → {"v":1,"type":"Hello","client":"sentinelle"}
-← {"v":1,"type":"Hello","daemon":"repertoire 0.1.0","protocol":1,"capabilities":["filesystems","tree","children","top","search","rescan","subscribe","live"],"uid":1000}
+← {"v":1,"type":"Hello","daemon":"repertoire 0.1.0","protocol":1,"capabilities":["filesystems","tree","children","top","search","search_sort","rescan","subscribe","live"],"uid":1000}
 ```
 
 | field | meaning |
 |---|---|
 | `client` | Optional, free text, logged with `--verbose`. |
-| `capabilities` | Requests this daemon answers. `live` is present when it watches with fanotify (otherwise numbers come from periodic rescans). |
+| `capabilities` | Requests this daemon answers. `search_sort`: `Search` takes `sort` and `reversed`. `live` is present when it watches with fanotify (otherwise numbers come from periodic rescans). |
 | `uid` | The uid answers are filtered for (the peer's, from the kernel). |
 
 ### Filesystems
@@ -180,7 +180,7 @@ Find files and folders by name, across every indexed filesystem.
 
 ```json
 → {"v":1,"type":"Search","query":"été","limit":5}
-← {"v":1,"type":"Search","results":[{"path":"/home/sigma/Été 2024","kind":"dir","bytes":4096,"rank":"prefix"}],"total":1}
+← {"v":1,"type":"Search","results":[{"path":"/home/sigma/Été 2024","kind":"dir","bytes":4096,"rank":"prefix","mtime":1719792000}],"total":1}
 ```
 
 | request field | default | meaning |
@@ -189,6 +189,8 @@ Find files and folders by name, across every indexed filesystem.
 | `under` | everything | Only below this folder (filesystems mounted below it included). |
 | `limit` | 50 | At most 10 000. |
 | `kinds` | all | Any of `dir`, `file`, `symlink`, `other`. |
+| `sort` | best matches | `name` (A→Z, case-insensitive), `size` (largest first) or `mtime` (newest first): the `limit` results are then the first in that order among *every* match, not the best ones re-sorted. Ties go to the better match. |
+| `reversed` | false | With `sort`: Z→A, smallest or oldest first. |
 
 A `*` (any run of characters) or `?` (one character) in the query makes it
 a pattern for the whole name: `*.blend` finds `scene.blend` but not
@@ -205,7 +207,8 @@ the query, which starts a word there or itself starts with a separator:
 match starts a word: after a separator like `-`, `_`, `.`, space, or at a
 lowercase-to-uppercase or letter-to-digit change), then `substring`. Ties
 go to shorter names, then larger sizes. `bytes` is a folder's total or a
-file's bytes. A search over half a million names takes a few milliseconds.
+file's bytes, `mtime` its last modification (absent from daemons older
+than that field). A search over half a million names takes a few milliseconds.
 
 ### Rescan
 

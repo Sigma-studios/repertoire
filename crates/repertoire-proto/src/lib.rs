@@ -113,6 +113,16 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reversed: bool,
     },
+    /// Folders that can be deleted and rebuilt (build outputs, caches),
+    /// owned by the client, the longest untouched first.
+    Reclaimable {
+        #[serde(flatten)]
+        under: WireUnder,
+        #[serde(default = "default_reclaim_min")]
+        min_bytes: u64,
+        #[serde(default = "default_reclaim_limit")]
+        limit: u32,
+    },
     Rescan {
         /// Empty or absent: every filesystem.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,6 +144,12 @@ fn default_top() -> u32 {
 }
 fn default_search_limit() -> u32 {
     50
+}
+fn default_reclaim_min() -> u64 {
+    100 << 20
+}
+fn default_reclaim_limit() -> u32 {
+    20
 }
 
 /// One path to watch (an object, so it can carry `path_b64`).
@@ -157,6 +173,13 @@ pub enum Response {
         /// daemon older than this field.
         #[serde(default)]
         total: u64,
+    },
+    Reclaimable {
+        /// The `limit` longest untouched, then largest.
+        results: Vec<ReclaimHit>,
+        /// Every match of at least `min_bytes`, and their bytes together.
+        total: u64,
+        total_bytes: u64,
     },
     Rescan { started: Vec<String> },
     /// Acknowledges a `Subscribe`; events follow.
@@ -318,6 +341,30 @@ pub struct SearchHit {
     pub mtime: Option<i64>,
 }
 
+/// Why a folder can go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// It holds a `CACHEDIR.TAG`: a Cargo target directory, or another
+    /// tool's cache.
+    CacheTag,
+    /// `node_modules` beside a `package.json`.
+    NodeModules,
+    /// A Python virtual environment (`pyvenv.cfg`).
+    Venv,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReclaimHit {
+    #[serde(flatten)]
+    pub path: WirePath,
+    /// The folder's total.
+    pub bytes: u64,
+    /// Unix seconds: when anything in it last changed.
+    pub newest: i64,
+    pub why: Why,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -351,6 +398,7 @@ mod tests {
         round(&Request::Top { path: "/home".into(), n: 7 });
         round(&Request::Search { query: "steam".into(), under: WireUnder::default(), limit: 5, kinds: vec![Kind::Dir], sort: None, reversed: false });
         round(&Request::Search { query: "x".into(), under: "/home".into(), limit: 5, kinds: vec![], sort: Some(Sort::Mtime), reversed: true });
+        round(&Request::Reclaimable { under: "/home".into(), min_bytes: 1, limit: 3 });
         round(&Request::Rescan { fs_id: None });
         round(&Request::Subscribe { paths: vec![SubscribePath { path: "/".into() }] });
     }
@@ -362,6 +410,15 @@ mod tests {
         // Defaults fill in.
         let r: Envelope<Request> = serde_json::from_str(r#"{"v":1,"type":"Search","query":"x"}"#).unwrap();
         assert_eq!(r.body, Request::Search { query: "x".into(), under: WireUnder(None), limit: 50, kinds: vec![], sort: None, reversed: false });
+        let r: Envelope<Request> = serde_json::from_str(r#"{"v":1,"type":"Reclaimable"}"#).unwrap();
+        assert_eq!(r.body, Request::Reclaimable { under: WireUnder(None), min_bytes: 100 << 20, limit: 20 });
+        let s = serde_json::to_string(&Envelope::new(Response::Reclaimable {
+            results: vec![ReclaimHit { path: "/p/target".into(), bytes: 5, newest: 7, why: Why::CacheTag }],
+            total: 1,
+            total_bytes: 5,
+        }))
+        .unwrap();
+        assert_eq!(s, r#"{"v":1,"type":"Reclaimable","results":[{"path":"/p/target","bytes":5,"newest":7,"why":"cache_tag"}],"total":1,"total_bytes":5}"#);
         let s = serde_json::to_string(&Envelope::new(Response::FsState { fs_id: "a".into(), state: FsState::Scanning { progress: 0.5, bytes_seen: 3 } })).unwrap();
         assert_eq!(s, r#"{"v":1,"type":"FsState","fs_id":"a","state":{"state":"scanning","progress":0.5,"bytes_seen":3}}"#);
     }

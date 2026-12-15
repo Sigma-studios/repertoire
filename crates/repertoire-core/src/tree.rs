@@ -85,6 +85,11 @@ pub struct Dir {
     pub files: u64,
     /// Directories anywhere below (not counting this one).
     pub dirs: u64,
+    /// The newest mtime of this directory and of everything below it: when
+    /// anything in it last changed. Only ever raised by events (a deletion
+    /// moves the parent's own mtime forward anyway); exact after a scan or
+    /// a snapshot load.
+    pub newest: i64,
     pub mode: u32,
     pub uid: u32,
     pub gid: u32,
@@ -335,6 +340,29 @@ impl Tree {
         }
     }
 
+    /// Raise `newest` of `dir` and its ancestors to `t`, stopping at the
+    /// first that's already as new.
+    fn raise(&mut self, mut dir: Id, t: i64) {
+        while dir != NONE {
+            let n = &self.nodes[dir as usize];
+            let parent = n.parent;
+            let d = &mut self.dirs[n.dir as usize];
+            if d.newest >= t {
+                return;
+            }
+            d.newest = t;
+            dir = parent;
+        }
+    }
+
+    /// How recent an entry is, as its parent's `newest` counts it.
+    fn newest_of(&self, id: Id) -> i64 {
+        match self.dir(id) {
+            Some(d) => d.newest,
+            None => self.nodes[id as usize].mtime,
+        }
+    }
+
     /// Change a file's flags or bytes and propagate the change in what it
     /// contributes.
     fn set_file(&mut self, id: Id, flags: u8, bytes: u64) {
@@ -393,6 +421,7 @@ impl Tree {
         let contrib = self.nodes[id as usize].contrib();
         self.dir_mut(parent).own += contrib;
         self.bubble(parent, contrib as i64, 1, 0);
+        self.raise(parent, st.mtime);
         id
     }
 
@@ -436,6 +465,8 @@ impl Tree {
         self.attach(parent, id);
         let (bytes, files, dirs) = self.weight(id);
         self.bubble(parent, bytes as i64, files as i64, dirs as i64);
+        let newest = self.newest_of(id);
+        self.raise(parent, newest);
         // A directory can only be in one place. If the scan met one we had
         // indexed somewhere else, that copy is out of date (its rename
         // hasn't been applied yet): drop it.
@@ -488,9 +519,11 @@ impl Tree {
         }
         let mut children = Vec::with_capacity(files.len() + dirs.len());
         let (mut own, mut nfiles, mut ndirs) = (stat.bytes, files.len() as u64, dirs.len() as u64);
+        let mut newest = stat.mtime;
         for ScanFile { name, stat } in files {
             let c = self.new_file(id, name, &stat, dev, pending);
             own += self.nodes[c as usize].contrib();
+            newest = newest.max(stat.mtime);
             children.push(c);
         }
         let mut total = own;
@@ -500,6 +533,7 @@ impl Tree {
             total += cd.total;
             nfiles += cd.files;
             ndirs += cd.dirs;
+            newest = newest.max(cd.newest);
             children.push(c);
         }
         children.sort_unstable_by(|&a, &b| self.nodes[a as usize].name.cmp(&self.nodes[b as usize].name));
@@ -509,6 +543,7 @@ impl Tree {
         d.total = total;
         d.files = nfiles;
         d.dirs = ndirs;
+        d.newest = newest;
         id
     }
 
@@ -598,6 +633,8 @@ impl Tree {
             self.dir_mut(new_parent).own += bytes;
         }
         self.bubble(new_parent, bytes as i64, files as i64, dirs as i64);
+        let newest = self.newest_of(id);
+        self.raise(new_parent, newest);
         true
     }
 
@@ -629,8 +666,9 @@ impl Tree {
             let n = &mut self.nodes[m as usize];
             n.apparent = st.size;
             n.mtime = st.mtime;
-            let f = n.flags;
+            let (f, parent) = (n.flags, n.parent);
             self.set_file(m, f, st.bytes);
+            self.raise(parent, st.mtime);
         }
     }
 
@@ -647,6 +685,7 @@ impl Tree {
         d.gid = st.gid;
         d.own = d.own.wrapping_add_signed(delta);
         self.bubble(id, delta, 0, 0);
+        self.raise(id, st.mtime);
     }
 
     pub fn set_handle(&mut self, id: Id, handle: Option<Box<[u8]>>) {
@@ -956,6 +995,7 @@ impl Tree {
         let kids = std::mem::take(&mut self.dir_mut(id).children);
         let mut own = if id == ROOT { 0 } else { self.nodes[id as usize].bytes };
         let (mut total, mut files, mut dirs) = (0, 0, 0);
+        let mut newest = if id == ROOT { 0 } else { self.nodes[id as usize].mtime };
         for &c in &kids {
             if self.nodes[c as usize].is_dir() {
                 let (t, f, s) = self.recompute(c);
@@ -966,13 +1006,14 @@ impl Tree {
                 own += self.nodes[c as usize].contrib();
                 files += 1;
             }
+            newest = newest.max(self.newest_of(c));
         }
         total += own;
         let mut kids = kids;
         kids.sort_unstable_by(|&a, &b| self.nodes[a as usize].name.cmp(&self.nodes[b as usize].name));
         let d = self.dir_mut(id);
         d.children = kids;
-        (d.own, d.total, d.files, d.dirs) = (own, total, files, dirs);
+        (d.own, d.total, d.files, d.dirs, d.newest) = (own, total, files, dirs, newest);
         (total, files, dirs)
     }
 

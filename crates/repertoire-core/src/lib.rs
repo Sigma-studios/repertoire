@@ -17,6 +17,6 @@ pub mod tree;
 pub use access::{Viewer, Visibility};
 pub use apply::{ByPath, Ctx, DirAccess, Event, Outcome, RawEvent};
 pub use mounts::Filesystem;
-pub use query::{Pruned, Rank, SearchKey, SearchSort, Sort};
+pub use query::{Pruned, Rank, SearchKey, SearchSort, Sort, Why};
 pub use scan::{Excludes, ScanDir, Scanner};
 pub use tree::{Id, Kind, Tree, NONE, ROOT};

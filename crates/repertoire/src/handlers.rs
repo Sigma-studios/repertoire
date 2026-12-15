@@ -6,7 +6,7 @@
 use crate::engine::{request_scan, Speed};
 use crate::index::{Fs, Phase, Shared};
 use repertoire_core::sys::lstat;
-use repertoire_core::{Id, Kind, Rank, SearchSort, Sort, Tree, Viewer, Visibility, ROOT};
+use repertoire_core::{Id, Kind, Rank, SearchSort, Sort, Tree, Viewer, Visibility, Why, ROOT};
 use repertoire_proto as p;
 use repertoire_proto::{ErrorCode, Request, Response};
 use std::collections::HashMap;
@@ -39,7 +39,7 @@ fn handle(shared: &Shared, viewer: &Viewer, req: Request) -> Answer {
                 shared.debug(format!("hello from {c} (uid {})", viewer.uid));
             }
             let mut capabilities: Vec<String> =
-                ["filesystems", "tree", "children", "top", "search", "search_sort", "rescan", "subscribe"].iter().map(|s| s.to_string()).collect();
+                ["filesystems", "tree", "children", "top", "search", "search_sort", "reclaimable", "rescan", "subscribe"].iter().map(|s| s.to_string()).collect();
             if shared.watching() {
                 capabilities.push("live".into());
             }
@@ -89,6 +89,9 @@ fn handle(shared: &Shared, viewer: &Viewer, req: Request) -> Answer {
         Request::Search { query, under, limit, kinds, sort, reversed } => {
             let sort = SearchSort { by: sort.map(core_sort), reversed };
             search(shared, viewer, &query, under.0.is_some().then(|| under.to_path()), limit.min(10_000) as usize, &kinds, sort)
+        }
+        Request::Reclaimable { under, min_bytes, limit } => {
+            reclaimable(shared, viewer, under.0.is_some().then(|| under.to_path()), min_bytes, limit.min(10_000) as usize)
         }
         Request::Rescan { fs_id } => {
             let mut started = Vec::new();
@@ -258,6 +261,64 @@ fn core_sort(sort: p::Sort) -> Sort {
     }
 }
 
+/// Where to look in `fs` for something under `under`: everything, one
+/// subtree, or the mount points that are below `under`.
+fn scopes(shared: &Shared, fs: &Arc<Fs>, under: Option<&Path>) -> Vec<Option<PathBuf>> {
+    match under {
+        None => vec![None],
+        Some(u) if fs.mount_for(u).is_some() && shared.fs_for(u).is_some_and(|f| Arc::ptr_eq(&f, fs)) => vec![Some(u.to_path_buf())],
+        Some(u) => fs.fs.mount_points.iter().filter(|m| m.starts_with(u)).map(|m| Some(m.clone())).collect(),
+    }
+}
+
+fn reclaimable(shared: &Shared, viewer: &Viewer, under: Option<PathBuf>, min_bytes: u64, limit: usize) -> Answer {
+    let under = under.map(|u| clean(&u)).transpose()?;
+    // Root sees everyone's; anyone else only what they own.
+    let owner = (!viewer.is_root()).then_some(viewer.uid);
+    let mut hits: Vec<p::ReclaimHit> = Vec::new();
+    for fs in shared.filesystems() {
+        let roots = scopes(shared, &fs, under.as_deref());
+        if roots.is_empty() {
+            continue;
+        }
+        let above = above_mounts(&fs, viewer);
+        let ix = fs.index.read().unwrap();
+        let tree = &ix.tree;
+        let check = |m: Id| above.get(&m).copied().unwrap_or(false);
+        let mut vis = Visibility::new(tree, viewer, &check);
+        for root in roots {
+            let scope = match &root {
+                None => None,
+                Some(r) => match tree.lookup(r) {
+                    Some(id) if tree.node(id).is_dir() && vis.reachable(id) => Some(id),
+                    _ => continue,
+                },
+            };
+            for (id, why) in tree.reclaimable(scope, owner, &mut vis) {
+                let bytes = tree.size(id);
+                if bytes < min_bytes {
+                    continue;
+                }
+                hits.push(p::ReclaimHit {
+                    path: tree.path(id).into(),
+                    bytes,
+                    newest: tree.dir(id).map_or(0, |d| d.newest),
+                    why: match why {
+                        Why::CacheTag => p::Why::CacheTag,
+                        Why::NodeModules => p::Why::NodeModules,
+                        Why::Venv => p::Why::Venv,
+                    },
+                });
+            }
+        }
+    }
+    let total = hits.len() as u64;
+    let total_bytes = hits.iter().map(|h| h.bytes).sum();
+    hits.sort_by(|a, b| (a.newest, std::cmp::Reverse(a.bytes), &a.path.0).cmp(&(b.newest, std::cmp::Reverse(b.bytes), &b.path.0)));
+    hits.truncate(limit);
+    Ok(Response::Reclaimable { results: hits, total, total_bytes })
+}
+
 fn search(shared: &Shared, viewer: &Viewer, query: &str, under: Option<PathBuf>, limit: usize, kinds: &[p::Kind], sort: SearchSort) -> Answer {
     let kinds: Vec<Kind> = kinds
         .iter()
@@ -273,13 +334,7 @@ fn search(shared: &Shared, viewer: &Viewer, query: &str, under: Option<PathBuf>,
     let mut hits: Vec<(repertoire_core::SearchKey, PathBuf, p::Kind, u64, i64)> = Vec::new();
     let mut total = 0;
     for fs in shared.filesystems() {
-        // Where to look in this filesystem: everything, one subtree, or the
-        // mount points that are below `under`.
-        let roots: Vec<Option<PathBuf>> = match &under {
-            None => vec![None],
-            Some(u) if fs.mount_for(u).is_some() && shared.fs_for(u).is_some_and(|f| Arc::ptr_eq(&f, &fs)) => vec![Some(u.clone())],
-            Some(u) => fs.fs.mount_points.iter().filter(|m| m.starts_with(u)).map(|m| Some(m.clone())).collect(),
-        };
+        let roots = scopes(shared, &fs, under.as_deref());
         if roots.is_empty() {
             continue;
         }

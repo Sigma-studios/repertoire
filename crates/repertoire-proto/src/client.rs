@@ -129,6 +129,16 @@ impl Client {
         }
     }
 
+    /// Regenerable folders the client owns, the longest untouched first:
+    /// `(results, how many in all, their bytes together)`.
+    pub fn reclaimable(&mut self, under: Option<&Path>, min_bytes: u64, limit: u32) -> Result<(Vec<ReclaimHit>, u64, u64)> {
+        let under = under.map(WireUnder::from).unwrap_or_default();
+        match self.call(Request::Reclaimable { under, min_bytes, limit })? {
+            Response::Reclaimable { results, total, total_bytes } => Ok((results, total, total_bytes)),
+            r => Err(unexpected(r)),
+        }
+    }
+
     /// Start an idle rescan of one filesystem (or all). Returns the ids.
     pub fn rescan(&mut self, fs_id: Option<&str>) -> Result<Vec<String>> {
         match self.call(Request::Rescan { fs_id: fs_id.map(Into::into) })? {

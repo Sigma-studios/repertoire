@@ -10,7 +10,7 @@ found by name in milliseconds. Programs ask it over a local socket:
 - **sentinelle**'s Storage view shows live numbers instead of rescanning
   every 20 minutes;
 - the **Albert plugin** finds files by name (`f <name>`);
-- the **`repertoire` CLI**: `status`, `top`, `ls`, `search`, `tree`, `watch`;
+- the **`repertoire` CLI**: `status`, `top`, `ls`, `search`, `reclaimable`, `tree`, `watch`;
 - later, a file explorer (the protocol already has what it needs).
 
 The live part is Linux only (fanotify, kernel 5.17+). The scanner, the index
@@ -45,6 +45,7 @@ repertoire status
 repertoire top ~ -n 20
 repertoire ls ~/.cache -a --sort size
 repertoire search steam --kind dir
+repertoire reclaimable -n 10         # build outputs and caches, oldest first
 repertoire tree / --min 10G
 repertoire watch ~ /                 # sizes as they change
 repertoire scan ~/Projects           # no daemon: index here and now

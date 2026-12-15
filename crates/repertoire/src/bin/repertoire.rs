@@ -21,12 +21,16 @@ COMMANDS:
            [--sort name|size|mtime] [--reverse]
                                  Find files and folders by name (the best
                                  matches, or the first by --sort among all)
+    reclaimable [PATH] [-n N] [--min SIZE]
+                                 Folders you own that can be deleted and rebuilt
+                                 (build outputs, caches), the longest untouched
+                                 first; everywhere unless PATH (--min: 100M)
     rescan [FS_ID]               Rescan a filesystem (or all) in the background
     watch PATH...                Print size changes of these folders as they happen
     scan PATH [--top N] [--exclude PATH] [--exclude-name NAME]
                                  Index PATH here and now, without the daemon
 
-PATH defaults to the current folder. SIZE accepts K, M, G, T suffixes.";
+PATH defaults to the current folder (reclaimable: everywhere). SIZE accepts K, M, G, T suffixes.";
 
 struct Opts {
     json: bool,
@@ -63,6 +67,7 @@ fn main() {
         "top" => top(&opts, rest),
         "ls" => ls(&opts, rest),
         "search" => search(&opts, rest),
+        "reclaimable" => reclaimable(&opts, rest),
         "rescan" => rescan(&opts, rest),
         "watch" => watch(&opts, rest),
         other => usage(&format!("unknown command {other}")),
@@ -305,6 +310,68 @@ fn search(opts: &Opts, rest: &[String]) -> Res {
     }
     eprintln!("{} results in {:.1?}", results.len(), t.elapsed());
     Ok(())
+}
+
+fn reclaimable(opts: &Opts, rest: &[String]) -> Res {
+    let a = Args { rest };
+    let under = a.positional(&["-n", "--min"]).first().map(|p| abs(Some(p)));
+    let n: u32 = a.value(&["-n"]).map_or(20, |v| v.parse().unwrap_or_else(|_| usage("bad -n")));
+    let min = a.value(&["--min"]).map_or(100 << 20, parse_size);
+    let (results, total, total_bytes) = connect(opts)?.reclaimable(under.as_deref(), min, n)?;
+    if opts.json || a.flag(&["--json"]) {
+        // One object per line, then the totals: easy to read from a shell
+        // or a QML Process.
+        for r in &results {
+            let Ok(path) = std::str::from_utf8(r.path.bytes()) else { continue };
+            let why = match r.why {
+                p::Why::CacheTag => "cache_tag",
+                p::Why::NodeModules => "node_modules",
+                p::Why::Venv => "venv",
+            };
+            let path = serde_json::to_string(path).unwrap();
+            println!(r#"{{"path":{path},"bytes":{},"newest":{},"why":"{why}"}}"#, r.bytes, r.newest);
+        }
+        println!(r#"{{"total":{total},"total_bytes":{total_bytes}}}"#);
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    for r in &results {
+        let why = match r.why {
+            p::Why::CacheTag => "cache",
+            p::Why::NodeModules => "node_modules",
+            p::Why::Venv => "venv",
+        };
+        println!("{:>10}  {:>8}  {}  {why:<12}  {}", size(r.bytes), age(now - r.newest), date(r.newest), r.path.lossy());
+    }
+    println!("{:>10}  in {total} folders", size(total_bytes));
+    Ok(())
+}
+
+/// "3 d", "5 wk", "4 mo", "2 y".
+fn age(secs: i64) -> String {
+    let days = secs.max(0) / 86_400;
+    match days {
+        0 => "today".into(),
+        1..=13 => format!("{days} d"),
+        14..=59 => format!("{} wk", days / 7),
+        60..=729 => format!("{} mo", days / 30),
+        _ => format!("{} y", days / 365),
+    }
+}
+
+/// YYYY-MM-DD (UTC) of unix seconds.
+fn date(secs: i64) -> String {
+    // Howard Hinnant's civil_from_days.
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn rescan(opts: &Opts, rest: &[String]) -> Res {

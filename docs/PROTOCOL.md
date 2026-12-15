@@ -70,13 +70,13 @@ message.
 
 ```json
 → {"v":1,"type":"Hello","client":"sentinelle"}
-← {"v":1,"type":"Hello","daemon":"repertoire 0.1.0","protocol":1,"capabilities":["filesystems","tree","children","top","search","search_sort","rescan","subscribe","live"],"uid":1000}
+← {"v":1,"type":"Hello","daemon":"repertoire 0.1.0","protocol":1,"capabilities":["filesystems","tree","children","top","search","search_sort","reclaimable","rescan","subscribe","live"],"uid":1000}
 ```
 
 | field | meaning |
 |---|---|
 | `client` | Optional, free text, logged with `--verbose`. |
-| `capabilities` | Requests this daemon answers. `search_sort`: `Search` takes `sort` and `reversed`. `live` is present when it watches with fanotify (otherwise numbers come from periodic rescans). |
+| `capabilities` | Requests this daemon answers. `search_sort`: `Search` takes `sort` and `reversed`. `reclaimable`: `Reclaimable` is answered. `live` is present when it watches with fanotify (otherwise numbers come from periodic rescans). |
 | `uid` | The uid answers are filtered for (the peer's, from the kernel). |
 
 ### Filesystems
@@ -209,6 +209,47 @@ lowercase-to-uppercase or letter-to-digit change), then `substring`. Ties
 go to shorter names, then larger sizes. `bytes` is a folder's total or a
 file's bytes, `mtime` its last modification (absent from daemons older
 than that field). A search over half a million names takes a few milliseconds.
+
+### Reclaimable
+
+Folders that can be deleted and rebuilt when needed (build outputs,
+caches), owned by the client, the longest untouched first: what to offer
+when the disk fills up.
+
+```json
+→ {"v":1,"type":"Reclaimable","limit":2}
+← {"v":1,"type":"Reclaimable","results":[{"path":"/home/sigma/Projects/old/target","bytes":2147483648,"newest":1714521600,"why":"cache_tag"},{"path":"/home/sigma/site/node_modules","bytes":314572800,"newest":1727740800,"why":"node_modules"}],"total":9,"total_bytes":96636764160}
+```
+
+| request field | default | meaning |
+|---|---|---|
+| `under` | everything | Only below this folder (filesystems mounted below it included). |
+| `min_bytes` | 104857600 (100 MiB) | Smaller folders are left out, of `total` too. |
+| `limit` | 20 | At most 10 000. |
+
+A folder is listed (`why`) when it:
+
+- `cache_tag`: directly holds a regular file named `CACHEDIR.TAG` (the
+  [Cache Directory Tagging](https://bford.info/cachedir/) spec). Cargo
+  writes one in every target directory, a custom `CARGO_TARGET_DIR`
+  included, and so do other tools for their caches;
+- `node_modules`: is named `node_modules` and its parent holds a
+  `package.json`;
+- `venv`: directly holds a `pyvenv.cfg` (a Python virtual environment).
+
+Only the outermost match counts: nothing inside a listed folder is looked
+at (a target directory's per-target subfolders, tagged too, aren't listed
+again; nor are nested `node_modules`). A client other than root only gets
+folders it owns (the folder's uid), which it can delete, among those it
+may see; root gets everyone's.
+
+`bytes` is the folder's total. `newest` (Unix seconds) is when anything in
+it last changed: the newest modification time of the folder and of
+everything below it, so a build directory's age is its last build. It's
+exact after a scan; events only ever raise it (a deletion moves the
+parent folder's own time forward anyway). Results are sorted by `newest`,
+oldest first, then largest first. `total` and `total_bytes` count every
+match of at least `min_bytes`, however many `limit` kept.
 
 ### Rescan
 

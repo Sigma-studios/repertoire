@@ -197,6 +197,84 @@ impl Tree {
     }
 }
 
+/// Why a folder can go: what's in it is rebuilt or fetched again when needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Why {
+    /// It holds a `CACHEDIR.TAG` (the Cache Directory Tagging spec): Cargo
+    /// writes one in every target directory, a custom `CARGO_TARGET_DIR`
+    /// included, as do other tools for their caches.
+    CacheTag,
+    /// `node_modules` beside a `package.json`.
+    NodeModules,
+    /// A Python virtual environment (it holds a `pyvenv.cfg`).
+    Venv,
+}
+
+impl Why {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Why::CacheTag => "cache_tag",
+            Why::NodeModules => "node_modules",
+            Why::Venv => "venv",
+        }
+    }
+}
+
+impl Tree {
+    /// Why the directory `id` can be deleted and rebuilt, if it can.
+    pub fn reclaim_why(&self, id: Id) -> Option<Why> {
+        let file = |dir: Id, name: &[u8]| self.child(dir, name).is_some_and(|c| self.node(c).kind == Kind::File);
+        let n = self.node(id);
+        if !n.is_dir() {
+            return None;
+        }
+        if file(id, b"CACHEDIR.TAG") {
+            Some(Why::CacheTag)
+        } else if &*n.name == b"node_modules" && file(n.parent, b"package.json") {
+            Some(Why::NodeModules)
+        } else if file(id, b"pyvenv.cfg") {
+            Some(Why::Venv)
+        } else {
+            None
+        }
+    }
+
+    /// Regenerable folders below `under` (everywhere when `None`), the
+    /// outermost only: nothing inside a match is looked at. With `owner`,
+    /// only folders that uid owns (what it can delete); a match it doesn't
+    /// own is skipped whole. Unordered; see [`Dir::newest`] for their age.
+    ///
+    /// [`Dir::newest`]: crate::tree::Dir::newest
+    pub fn reclaimable(&self, under: Option<Id>, owner: Option<u32>, vis: &mut Visibility) -> Vec<(Id, Why)> {
+        let mut out = Vec::new();
+        let mut stack: Vec<Id> = match under {
+            Some(root) => {
+                if !vis.listable(root) {
+                    return out;
+                }
+                self.children(root).to_vec()
+            }
+            None => self.mounts().to_vec(),
+        };
+        while let Some(id) = stack.pop() {
+            let Some(d) = self.dir(id) else { continue };
+            if !vis.visible(id) {
+                continue;
+            }
+            if let Some(why) = self.reclaim_why(id) {
+                if owner.is_none_or(|uid| d.uid == uid) {
+                    out.push((id, why));
+                }
+                continue;
+            }
+            if vis.listable(id) {
+                stack.extend(d.children.iter().copied().filter(|&c| self.node(c).is_dir()));
+            }
+        }
+        out
+    }
+}
+
 /// Case-insensitive, then the exact bytes to break ties.
 fn name_key(name: &[u8]) -> Box<[u8]> {
     let mut k = name.to_ascii_lowercase();
